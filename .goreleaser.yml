@@ -20,7 +20,6 @@ builds:
       - -X main.date={{.Date}}
 
 release:
-  use_existing_draft: true
   replace_existing_artifacts: true
 
 archives:
