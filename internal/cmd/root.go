@@ -90,19 +90,26 @@ func Execute() error {
 
 	// Check if the first arg is a known subcommand
 	args := os.Args[1:]
+	if versionStr != "dev" && shouldCheckUpdate(args) {
+		if latest, ok := update.Available(versionStr); ok {
+			fmt.Fprintf(os.Stderr, "Update available: v%s → v%s. Run 'ge update' to install.\n", versionStr, latest)
+		}
+	}
 	if len(args) > 0 && !isKnownCommand(args[0]) {
 		return gitPassthrough(args)
 	}
 
-	// Background update check: show cached update notice, refresh cache async
-	if versionStr != "dev" {
-		if latest, hasUpdate := update.CheckCached(versionStr); hasUpdate {
-			fmt.Fprintf(os.Stderr, "  Update available: v%s → v%s (run 'ge upgrade')\n\n", versionStr, latest)
-		}
-		go update.CheckAndCache(versionStr)
-	}
-
 	return rootCmd.Execute()
+}
+
+func shouldCheckUpdate(args []string) bool {
+	if len(args) > 0 {
+		switch args[0] {
+		case "init", "completion", "__complete", "__completeNoDesc", "update", "upgrade", "uninstall":
+			return false
+		}
+	}
+	return true
 }
 
 func isKnownCommand(name string) bool {

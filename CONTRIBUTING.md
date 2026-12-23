@@ -80,16 +80,16 @@ ge-cli/
 
 ## Commit Conventions
 
-This project uses [Conventional Commits](https://www.conventionalcommits.org/) and [release-please](https://github.com/googleapis/release-please) for automated releases. Your commit messages determine the next version number.
+This project uses [Conventional Commits](https://www.conventionalcommits.org/). After tests and lint pass on the current tip of `main`, CI tags the commit and publishes the binaries and Homebrew formula. Breaking changes bump the major version, features bump the minor version, and all other pushes bump the patch version.
 
 | Prefix | Purpose | Version bump |
 |--------|---------|-------------|
 | `feat:` | New feature | Minor |
 | `fix:` | Bug fix | Patch |
-| `docs:` | Documentation only | — |
-| `chore:` | Maintenance (deps, CI, etc.) | — |
-| `refactor:` | Code restructuring | — |
-| `test:` | Adding or updating tests | — |
+| `docs:` | Documentation only | Patch |
+| `chore:` | Maintenance (deps, CI, etc.) | Patch |
+| `refactor:` | Code restructuring | Patch |
+| `test:` | Adding or updating tests | Patch |
 
 **Breaking changes**: Add `!` after the type (e.g., `feat!: remove legacy support`) or include `BREAKING CHANGE:` in the commit body.
 

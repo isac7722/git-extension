@@ -9,8 +9,9 @@ import (
 )
 
 var upgradeCmd = &cobra.Command{
-	Use:   "upgrade",
-	Short: "Upgrade ge to the latest version",
+	Use:     "upgrade",
+	Aliases: []string{"update"},
+	Short:   "Upgrade ge to the latest version",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		current := versionStr
 		if current == "dev" {

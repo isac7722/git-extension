@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,7 +19,7 @@ import (
 const (
 	repoOwner    = "isac7722"
 	repoName     = "git-extension"
-	cacheTTL     = 24 * time.Hour
+	cacheTTL     = time.Hour
 	cacheFile    = ".update_check"
 	latestAPIURL = "https://api.github.com/repos/" + repoOwner + "/" + repoName + "/releases/latest"
 )
@@ -29,13 +30,16 @@ type githubRelease struct {
 
 // CheckLatest queries GitHub for the latest release version.
 func CheckLatest() (string, error) {
+	return checkLatest(&http.Client{Timeout: 5 * time.Second})
+}
+
+func checkLatest(client *http.Client) (string, error) {
 	req, err := http.NewRequest("GET", latestAPIURL, nil)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
 
-	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
@@ -82,11 +86,12 @@ func parseVersion(v string) [3]int {
 
 // IsHomebrew checks if ge was installed via Homebrew.
 func IsHomebrew() bool {
-	binPath, err := exec.LookPath("ge")
+	binPath, err := os.Executable()
 	if err != nil {
 		return false
 	}
-	return strings.Contains(binPath, "Cellar") || strings.Contains(binPath, "homebrew")
+	binPath, err = filepath.EvalSymlinks(binPath)
+	return err == nil && strings.Contains(binPath, "/Cellar/ge/")
 }
 
 // Upgrade performs the upgrade based on installation method.
@@ -98,18 +103,28 @@ func Upgrade(latest string) error {
 }
 
 func upgradeHomebrew() error {
-	cmd := exec.Command("brew", "upgrade", "ge")
+	refresh := exec.Command("brew", "update")
+	refresh.Stdout = os.Stdout
+	refresh.Stderr = os.Stderr
+	if err := refresh.Run(); err != nil {
+		return err
+	}
+	cmd := exec.Command("brew", "upgrade", "isac7722/ge/ge")
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
 }
 
 func upgradeBinary(latest string) error {
-	binPath, err := exec.LookPath("ge")
+	binPath, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("cannot find ge binary: %w", err)
 	}
 
+	binPath, err = filepath.EvalSymlinks(binPath)
+	if err != nil {
+		return err
+	}
 	archiveName := fmt.Sprintf("%s_%s_%s_%s.tar.gz", repoName, latest, runtime.GOOS, runtime.GOARCH)
 	downloadURL := fmt.Sprintf("https://github.com/%s/%s/releases/download/v%s/%s",
 		repoOwner, repoName, latest, archiveName)
@@ -124,7 +139,10 @@ func upgradeBinary(latest string) error {
 		return fmt.Errorf("download failed: HTTP %d", resp.StatusCode)
 	}
 
-	tmpDir, err := os.MkdirTemp("", "ge-upgrade-*")
+	tmpDir, err := os.MkdirTemp(filepath.Dir(binPath), ".ge-upgrade-*")
+	if errors.Is(err, os.ErrPermission) {
+		return fmt.Errorf("updating %s requires administrator permission; run sudo %q update: %w", binPath, binPath, err)
+	}
 	if err != nil {
 		return err
 	}
@@ -139,12 +157,8 @@ func upgradeBinary(latest string) error {
 		return fmt.Errorf("binary not found in archive")
 	}
 
-	// Replace existing binary
-	if err := os.Rename(newBin, binPath); err != nil {
-		// Cross-device rename: copy instead
-		return copyFile(newBin, binPath)
-	}
-	return nil
+	// Stage on the installation filesystem so replacement is atomic.
+	return os.Rename(newBin, binPath)
 }
 
 func extractTarGz(r io.Reader, dest string) error {
@@ -182,25 +196,6 @@ func extractTarGz(r io.Reader, dest string) error {
 	return nil
 }
 
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
-	if err != nil {
-		return err
-	}
-
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		return err
-	}
-	return out.Close()
-}
-
 // CachePath returns the path to the update check cache file.
 func CachePath() string {
 	home, _ := os.UserHomeDir()
@@ -210,6 +205,11 @@ func CachePath() string {
 // CheckCached reads the cached update check result.
 // Returns latest version and whether an update is available.
 func CheckCached(current string) (latest string, hasUpdate bool) {
+	latest, fresh := cached()
+	return latest, fresh && IsNewer(current, latest)
+}
+
+func cached() (string, bool) {
 	data, err := os.ReadFile(CachePath())
 	if err != nil {
 		return "", false
@@ -223,19 +223,31 @@ func CheckCached(current string) (latest string, hasUpdate bool) {
 	if err != nil {
 		return "", false
 	}
-	if time.Since(cachedTime) > cacheTTL {
+	ttl := cacheTTL
+	if cachedVersion == "" {
+		ttl = 5 * time.Minute
+	}
+	if time.Since(cachedTime) > ttl {
 		return "", false
 	}
-	return cachedVersion, IsNewer(current, cachedVersion)
+	return cachedVersion, true
 }
 
-// CheckAndCache checks for updates and writes the result to cache.
-func CheckAndCache(current string) (latest string, hasUpdate bool) {
-	latest, err := CheckLatest()
-	if err != nil {
-		return "", false
+// Available checks at most once per cache period, including on short-lived commands.
+func Available(current string) (string, bool) {
+	return available(current, &http.Client{Timeout: time.Second})
+}
+
+func available(current string, client *http.Client) (string, bool) {
+	latest, fresh := cached()
+	if !fresh {
+		var err error
+		latest, err = checkLatest(client)
+		if err != nil {
+			latest = ""
+		}
+		writeCache(latest)
 	}
-	writeCache(latest)
 	return latest, IsNewer(current, latest)
 }
 
@@ -245,5 +257,13 @@ func writeCache(version string) {
 		return
 	}
 	content := fmt.Sprintf("%s\n%s\n", version, time.Now().Format(time.RFC3339))
-	_ = os.WriteFile(path, []byte(content), 0644)
+	f, err := os.CreateTemp(filepath.Dir(path), ".update-*")
+	if err != nil {
+		return
+	}
+	defer func() { _ = os.Remove(f.Name()) }()
+	_, err = f.WriteString(content)
+	if closeErr := f.Close(); err == nil && closeErr == nil {
+		_ = os.Rename(f.Name(), path)
+	}
 }

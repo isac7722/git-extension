@@ -33,6 +33,10 @@ brew install isac7722/ge/ge
 bash <(curl -fsSL https://raw.githubusercontent.com/isac7722/git-extension/main/install.sh)
 ```
 
+### Updates
+
+Release builds check for updates when you run `ge`, including Git commands such as `ge status`. The result is cached for one hour. When a new release is available, run `ge update` (or `ge upgrade`) to install it. You can also run either command to check immediately. Homebrew installations update through Homebrew.
+
 ### Build from source
 
 ```bash
@@ -147,6 +151,8 @@ ge clean --local           # only local-only branches
 ge clean --dry-run         # preview without deleting
 ge clean --force           # skip confirmation, delete all
 ```
+
+Branches start unchecked. Press Space to select individual branches or `a` to select all, then Enter to delete the selected local branches in parallel.
 
 ### Pull Request — `ge pr`
 

@@ -1,8 +1,10 @@
 name: Release
 
 on:
-  release:
-    types: [published]
+  workflow_call:
+    secrets:
+      HOMEBREW_TAP_GITHUB_TOKEN:
+        required: true
   workflow_dispatch:
     inputs:
       tag:
@@ -12,6 +14,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: publish-ge-release
+  cancel-in-progress: false
+
 jobs:
   goreleaser:
     runs-on: ubuntu-latest
@@ -19,13 +25,38 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ inputs.tag || github.sha }}
+
+      - name: Prepare release tag
+        id: prepare
+        shell: bash
+        env:
+          MANUAL_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ -n "$MANUAL_TAG" ]]; then
+            [[ "$MANUAL_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            git rev-parse --verify "refs/tags/$MANUAL_TAG^{commit}" >/dev/null
+          else
+            git fetch origin main --tags
+            if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]]; then
+              echo "A newer main commit will be released by its CI run."
+              exit 0
+            fi
+            tag=$(bash scripts/release-tag.sh)
+            if ! git show-ref --verify --quiet "refs/tags/$tag"; then
+              git tag "$tag"
+              git push origin "refs/tags/$tag"
+            fi
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-go@v5
+        if: steps.prepare.outputs.publish
         with:
           go-version-file: go.mod
 
       - name: Run GoReleaser
+        if: steps.prepare.outputs.publish
         uses: goreleaser/goreleaser-action@v6
         with:
           version: "~> v2"

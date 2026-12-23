@@ -421,3 +421,20 @@ func branchDate(name string) string {
 	}
 	return out
 }
+
+// LocalBranchConfigSections lists branch names with repository-local settings.
+func LocalBranchConfigSections() (map[string]bool, error) {
+	out, err := Run("config", "--local", "--null", "--name-only", "--list")
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]bool)
+	for key := range strings.SplitSeq(out, "\x00") {
+		if rest, ok := strings.CutPrefix(key, "branch."); ok {
+			if dot := strings.LastIndexByte(rest, '.'); dot > 0 {
+				names[rest[:dot]] = true
+			}
+		}
+	}
+	return names, nil
+}

@@ -19,6 +19,10 @@ builds:
       - -X main.commit={{.Commit}}
       - -X main.date={{.Date}}
 
+release:
+  use_existing_draft: true
+  replace_existing_artifacts: true
+
 archives:
   - formats: ['tar.gz']
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"

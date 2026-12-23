@@ -1,9 +1,11 @@
 package clean
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/isac7722/git-extension/internal/git"
 	"github.com/isac7722/git-extension/internal/tui"
@@ -15,7 +17,7 @@ var Cmd = &cobra.Command{
 	Use:   "clean",
 	Short: "Clean up stale branches",
 	Long: `Remove branches that are gone from remote, merged, or local-only.
-By default, shows all stale branches with an interactive selector.`,
+Select stale local branches to delete in parallel.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		gone, _ := cmd.Flags().GetBool("gone")
 		merged, _ := cmd.Flags().GetBool("merged")
@@ -111,7 +113,7 @@ By default, shows all stale branches with an interactive selector.`,
 					Label:   b.Name,
 					Value:   b.Name,
 					Hint:    hint,
-					Checked: true,
+					Checked: false,
 				})
 			}
 
@@ -134,22 +136,52 @@ By default, shows all stale branches with an interactive selector.`,
 			return nil
 		}
 
-		// Delete branches
-		deleted := 0
-		for _, b := range toDelete {
-			// Use force delete for gone/local branches (they may not be merged)
-			forceDelete := b.Tag != "merged"
-			if err := git.DeleteBranch(b.Name, forceDelete); err != nil {
-				fmt.Fprintf(os.Stderr, "✗ Failed to delete %s: %v\n", b.Name, err)
-			} else {
-				fmt.Fprintf(os.Stderr, "✔ Deleted %s\n", b.Name)
-				deleted++
+		return deleteBranches(toDelete)
+	},
+}
+
+func deleteBranches(branches []git.BranchInfo) error {
+	// Keep Git subprocesses bounded and report results in selection order.
+	errs := make([]error, len(branches))
+	jobs := make(chan int)
+	var workers sync.WaitGroup
+	for range min(4, len(branches)) {
+		workers.Go(func() {
+			for i := range jobs {
+				b := branches[i]
+				errs[i] = git.DeleteBranch(b.Name, b.Tag != "merged")
+			}
+		})
+	}
+	for i := range branches {
+		jobs <- i
+	}
+	close(jobs)
+	workers.Wait()
+
+	// Concurrent git branch processes can remove their refs successfully but
+	// contend on .git/config while removing the associated branch sections.
+	remaining, configErr := git.LocalBranchConfigSections()
+	deleted := 0
+	for i, err := range errs {
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "✗ Failed to delete %s: %v\n", branches[i].Name, err)
+			continue
+		}
+		name := branches[i].Name
+		if remaining[name] {
+			if _, err := git.Run("config", "--local", "--remove-section", "branch."+name); err != nil {
+				configErr = errors.Join(configErr, err)
 			}
 		}
-
-		fmt.Fprintf(os.Stderr, "\nDeleted %d branch(es).\n", deleted)
-		return nil
-	},
+		fmt.Fprintf(os.Stderr, "✔ Deleted %s\n", name)
+		deleted++
+	}
+	fmt.Fprintf(os.Stderr, "\nDeleted %d branch(es).\n", deleted)
+	if deleted != len(branches) {
+		return errors.Join(configErr, fmt.Errorf("failed to delete %d branch(es)", len(branches)-deleted))
+	}
+	return configErr
 }
 
 func init() {
