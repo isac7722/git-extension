@@ -144,15 +144,18 @@ setup:
 ### Branch Cleanup — `ge clean`
 
 ```bash
-ge clean                   # interactive multi-select of stale branches
+ge clean                   # select stale local branches and branches on origin
+ge clean --remote          # select branches on origin, including unmerged branches
 ge clean --gone            # only branches whose remote is gone
 ge clean --merged          # only merged branches
 ge clean --local           # only local-only branches
 ge clean --dry-run         # preview without deleting
-ge clean --force           # skip confirmation, delete all
+ge clean --force           # delete matching local branches without confirmation
 ```
 
-Branches start unchecked. Press Space to select individual branches or `a` to select all, then Enter to delete the selected local branches in parallel.
+Branches start unchecked. Press Space to select individual branches or `a` to select all, then Enter to proceed. Local and `origin/…` entries are independent. Selecting any remote entry prompts for confirmation before deleting anything. Up to four deletions run in parallel. If a remote branch changes after selection, its deletion fails.
+
+`--gone`, `--merged`, and `--local` filter local candidates. Add `--remote` to include origin branches alongside those results. `--force` only deletes local branches and cannot be combined with `--remote`.
 
 ### Pull Request — `ge pr`
 

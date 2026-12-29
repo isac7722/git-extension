@@ -110,9 +110,10 @@ func parseRemoteBranches(output string, localSet map[string]bool) []BranchEntry 
 
 // BranchInfo holds branch metadata for clean command.
 type BranchInfo struct {
-	Name string
-	Tag  string // "gone", "merged", "local", "gone+merged"
-	Date string // last commit date
+	OriginOID string // Expected tip for an origin deletion. Empty for local branches.
+	Name      string
+	Tag       string // "gone", "merged", "local", "gone+merged"
+	Date      string // last commit date
 }
 
 // CurrentBranch returns the current branch name.
